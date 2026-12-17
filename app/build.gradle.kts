@@ -12,8 +12,8 @@ android {
         applicationId = "com.dailynotes.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.3.3"
+        versionCode = 23
+        versionName = "0.3.4"
     }
 
     // 签名密钥经环境变量注入：CI 由 workflow 从仓库 secrets 解码提供（本地不留密钥副本）；
