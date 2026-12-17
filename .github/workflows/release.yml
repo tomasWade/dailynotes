@@ -1,9 +1,13 @@
-# 发版流水线：push v* tag 触发 → 云端构建 APK → 创建 GitHub Release
+# 发版流水线：push v* tag 触发 → 云端构建签名 APK → 创建 GitHub Release
 # （Obtainium 靠 Release 检测更新；本地发版从此不需要 Android SDK）
+# 签名密钥只存于本仓库 secrets（本机与仓库内均无副本，secrets 只写不读），
+# CI 每次解码同一个 keystore 签名 → 指纹稳定，覆盖安装不再要求卸载重装。
 # 用法：bump app/build.gradle.kts 版本号后 ./release.sh vX.Y.Z（或手动 commit+tag+push）
+# 试跑：Actions 页手动 workflow_dispatch，只出 artifact 供装机验证，不发 Release、不占 tag
 name: release
 
 on:
+  workflow_dispatch:
   push:
     tags: ['v*.*.*']
 
@@ -36,16 +40,52 @@ jobs:
       - name: Point org.gradle.java.home at CI JDK
         run: sed -i "s|^org.gradle.java.home=.*|org.gradle.java.home=$JAVA_HOME|" gradle.properties
 
-      - name: Build debug APK
-        run: ./gradlew :app:assembleDebug --console=plain
+      # 签名密钥：从仓库 secrets 解码到 runner 家目录（runner 一次性，用完随机器销毁）。
+      # 四个 secrets：ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::缺少 secret ANDROID_KEYSTORE_B64"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$HOME/keystore.pkcs12"
+          chmod 600 "$HOME/keystore.pkcs12"
+          echo "SIGNING_STORE_FILE=$HOME/keystore.pkcs12" >> "$GITHUB_ENV"
 
+      - name: Build signed release APK
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --console=plain
+
+      # 装机前人工核对：badging 看包名/版本，certs 看签名指纹（每次发版应一致）
+      - name: Verify APK (package / version / signature)
+        run: |
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          APK=app/build/outputs/apk/release/app-release.apk
+          "$BT/aapt2" dump badging "$APK" | grep -E "^package:|sdkVersion|targetSdkVersion"
+          "$BT/apksigner" verify --print-certs "$APK" | head -5
+
+      # 每次运行都留 artifact：dispatch 试跑从这里下载装机验证
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dailynotes-apk-r${{ github.run_number }}
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      # 打 tag 才发 Release；Obtainium 盯 Releases 页即可
       - name: Create release with APK
+        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           APK="dailynotes-${TAG}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$APK"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
           gh release create "$TAG" "$APK" \
             --title "dailynotes $TAG" \
             --notes "自托管日记+速记。更新内容见 docs/development-plan.md。服务端: server/docker-compose.yml（部署说明见 README）"

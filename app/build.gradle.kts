@@ -16,10 +16,26 @@ android {
         versionName = "0.3.3"
     }
 
+    // 签名密钥经环境变量注入：CI 由 workflow 从仓库 secrets 解码提供（本地不留密钥副本）；
+    // 本地不设这些变量时 release 构建退化为无签名包（app-release-unsigned.apk），不影响日常构建
+    signingConfigs {
+        create("release") {
+            System.getenv("SIGNING_STORE_FILE")?.let { storePath ->
+                storeFile = file(storePath)
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD")
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS")
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            if (System.getenv("SIGNING_STORE_FILE") != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
