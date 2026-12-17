@@ -11,7 +11,10 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@android:style/Theme.Material.NoActionBar"
-        android:supportsRtl="true">
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="true">
+        <!-- 明文 HTTP：自托管场景就是 http://局域网IP:18090 / Tailscale IP 的 SFTPGo
+             （NAT 内网无公网暴露，Basic auth 保护），与 debug 构建行为一致 -->
 
         <activity
             android:name=".MainActivity"
